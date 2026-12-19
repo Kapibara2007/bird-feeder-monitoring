@@ -1,4 +1,3 @@
-"""Запуск после main.py. Требуется matplotlib."""
 import csv
 import matplotlib
 matplotlib.use('Agg')

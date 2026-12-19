@@ -1,4 +1,3 @@
-"""Получение показаний по расписанию и хранение последних значений."""
 import math
 import time
 from collections import deque

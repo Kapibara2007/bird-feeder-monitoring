@@ -1,4 +1,3 @@
-"""Запуск из терминала: python main.py [--fast] [--count 61]."""
 import argparse
 import csv
 from pathlib import Path
