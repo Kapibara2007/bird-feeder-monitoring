@@ -1,4 +1,7 @@
-import csv
+import sqlite3
+from storage import connect, get_measurements, save_measurement
+from crypto import load_cipher, encrypt, decrypt
+from cryptography.fernet import Fernet
 import unittest
 import time
 from pathlib import Path
@@ -54,12 +57,11 @@ class LabTests(unittest.TestCase):
 
     def test_session(self):
         with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
-            path = run(61, False, Path(tmp))
-            with path.open(encoding='utf-8-sig') as f:
-                rows = list(csv.DictReader(f, delimiter=';'))
-            self.assertEqual([float(x['time_s']) for x in rows], list(range(61)))
-            self.assertEqual(rows[40]['low'], '1')
-            self.assertEqual(rows[-1]['low'], '0')
+            run(61, False, Path(tmp))
+            with connect(Path(tmp)) as db:
+                rows = get_measurements(db, load_cipher(Path(tmp)))
+            self.assertEqual([x['time_s'] for x in rows], list(range(61)))
+            self.assertEqual([x['time_s'] for x in rows if x['low']], list(range(37,45)))
 
 
     def test_adc_bounds(self):
@@ -94,6 +96,79 @@ class LabTests(unittest.TestCase):
             r.receive(t)
         expected = sum(decode(encode(read_weight(t))) for t in range(11, 16)) / 5
         self.assertAlmostEqual(analyse(r.buffer)[0], expected)
+
+
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        with redirect_stdout(StringIO()):
+            self.session = run(4, False, self.folder)
+        self.cipher = load_cipher(self.folder)
+
+    def test_tables(self):
+        with connect(self.folder) as db:
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertEqual(names, {'users', 'feeders', 'sensors', 'measurements'})
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_links(self):
+        with connect(self.folder) as db, self.assertRaises(sqlite3.IntegrityError):
+            save_measurement(db, self.cipher, dict(sensor_id=99, measured_at='2026-01-01'))
+
+    def test_blob(self):
+        with connect(self.folder) as db:
+            token = db.execute('SELECT encrypted_data FROM measurements').fetchone()[0]
+            self.assertIsInstance(token, bytes)
+            self.assertNotIn(b'raw_g', token)
+            self.assertEqual(decrypt(self.cipher, token)['raw_g'], 120)
+
+    def test_round_trip(self):
+        data = dict(raw_g=96.14, mean_g=98.99, low=True)
+        self.assertEqual(decrypt(self.cipher, encrypt(self.cipher, data)), data)
+
+    def test_wrong_key(self):
+        (self.folder / 'secrets/feeder.key').write_bytes(Fernet.generate_key())
+        with self.assertRaises(ValueError):
+            run(1, False, self.folder)
+
+    def test_missing_key(self):
+        key = self.folder / 'secrets/feeder.key'
+        key.unlink()
+        with self.assertRaises(ValueError):
+            run(1, False, self.folder)
+        self.assertFalse(key.exists())
+
+    def test_damaged_token(self):
+        with connect(self.folder) as db:
+            db.execute("UPDATE measurements SET encrypted_data=? WHERE id=1", (b'damaged',))
+            with self.assertRaises(ValueError):
+                get_measurements(db, self.cipher)
+
+    def test_metadata(self):
+        with connect(self.folder) as db:
+            db.execute("UPDATE measurements SET measured_at='2026-01-01' WHERE id=1")
+            with self.assertRaises(ValueError):
+                get_measurements(db, self.cipher)
+
+    def test_period(self):
+        with connect(self.folder) as db:
+            times = [x[0] for x in db.execute('SELECT measured_at FROM measurements ORDER BY id')]
+            rows = get_measurements(db, self.cipher, 1, times[1], times[3])
+            self.assertEqual([r['time_s'] for r in rows], [1, 2])
+            self.assertEqual(get_measurements(db, self.cipher, 2), [])
+
+    def test_restart(self):
+        with redirect_stdout(StringIO()):
+            second = run(2, False, self.folder)
+        with connect(self.folder) as db:
+            all_rows = get_measurements(db, self.cipher)
+            self.assertEqual(len(all_rows), 6)
+            self.assertEqual(all_rows[0]['session'], self.session)
+            latest = get_measurements(db, self.cipher, latest=True)
+            self.assertEqual([x['session'] for x in latest], [second, second])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM sensors').fetchone()[0], 1)
 
 
 if __name__ == '__main__':
