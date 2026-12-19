@@ -14,17 +14,18 @@ def run(count=61, live=True, folder=ROOT / 'results', source=read_weight):
     path = folder / 'measurements.csv'
     with path.open('w', encoding='utf-8-sig', newline='') as stream:
         writer = csv.writer(stream, delimiter=';')
-        writer.writerow(['sensor_id', 'time_s', 'raw_g', 'mean_g', 'level_pct', 'low'])
-        print('Время     Датчик     Среднее     Запас     Состояние')
+        writer.writerow(['sensor_id', 'time_s', 'raw_g', 'code', 'quantized_g', 'crc32', 'mean_g', 'level_pct', 'low'])
+        print('Время     Датчик    Код    После АЦП   Среднее     Запас     Состояние')
         for t in ticks(count, live):
-            x = device.receive(t)
-            if x is None:
+            sample = device.receive(t)
+            if sample is None:
                 print(f'{t:4.0f} с    Ошибка измерения, отсчёт пропущен')
                 continue
+            x, code, q, crc = sample
             avg, level, low = analyse(device.buffer)
             status = 'Пора пополнить кормушку' if low else 'Корма достаточно'
-            print(f'{t:4.0f} с  {x:7.2f} г   {avg:7.2f} г   {level:5.2f}%    {status}', flush=True)
-            writer.writerow([1, t, x, avg, level, int(low)])
+            print(f'{t:4.0f} с  {x:7.2f} г  {code:4d}   {q:7.2f} г  {avg:7.2f} г   {level:5.2f}%    {status}', flush=True)
+            writer.writerow([1, t, x, code, q, f"{crc:08X}", avg, level, int(low)])
     print('Данные сохранены:', path)
     return path
 

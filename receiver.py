@@ -1,4 +1,5 @@
-import math
+from adc import encode, decode
+from integrity import checksum
 import time
 from collections import deque
 
@@ -7,7 +8,6 @@ WINDOW = 5
 
 
 def ticks(count, live=True):
-    # Планируем относительно начала сеанса, чтобы не накапливать задержку обработки.
     start = time.monotonic()
     for i in range(count):
         t = i / RATE_HZ
@@ -21,11 +21,24 @@ class Receiver:
         self.source = source
         self.buffer = deque(maxlen=WINDOW)
 
-    def receive(self, t):
-        x = self.source(t)
-        # Масса лотка обнулена. Небольшие отрицательные отклонения
-        # у пустой кормушки и временная нагрузка от птицы допустимы.
-        if type(x) not in (int, float) or not math.isfinite(x) or not -2 <= x <= 550:
+    def accept(self, t, code, crc):
+        try:
+            weight = decode(code)
+        except ValueError:
             return None
-        self.buffer.append(x)
-        return x
+        if checksum(t, code) != crc:
+            return None
+        self.buffer.append(weight)
+        return weight
+
+    def receive(self, t):
+        raw = self.source(t)
+        try:
+            code = encode(raw)
+        except ValueError:
+            return None
+        crc = checksum(t, code)
+        weight = self.accept(t, code, crc)
+        if weight is None:
+            return None
+        return raw, code, weight, crc
