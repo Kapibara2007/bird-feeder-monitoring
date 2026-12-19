@@ -1,0 +1,25 @@
+Table users {
+  id integer [pk]
+  name text [not null]
+}
+
+Table feeders {
+  id integer [pk]
+  user_id integer [not null, ref: > users.id]
+  location text [not null]
+  capacity_g integer [not null, default: 500]
+  threshold_pct integer [not null, default: 20]
+}
+
+Table sensors {
+  id integer [pk]
+  feeder_id integer [not null, ref: > feeders.id]
+  serial_no text [unique, not null]
+}
+
+Table measurements {
+  id integer [pk]
+  sensor_id integer [not null, ref: > sensors.id]
+  measured_at datetime [not null]
+  encrypted_data blob [not null]
+}
